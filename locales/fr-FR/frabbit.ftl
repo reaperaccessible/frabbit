@@ -18,6 +18,7 @@ package-reakontrol = ReaKontrol
 package-jaws-scripts = Scripts JAWS de Snowman pour REAPER
 package-ffmpeg = FFmpeg pour le support vidéo amélioré
 package-surge-xt = Surge XT
+package-syntherceptor = Syntherceptor
 
 package-reaper-description = REAPER est la station de travail audio numérique sur laquelle tout le reste repose. FRABBIT peut installer ou mettre à jour REAPER pour vous.
 package-osara-description = OSARA est l'extension d'accessibilité open source qui rend REAPER utilisable avec les lecteurs d'écran. NVDA, JAWS et Narrator sous Windows, VoiceOver sous macOS sont tous largement utilisés, d'autres lecteurs d'écran Windows peuvent également fonctionner. Installez OSARA si vous utilisez un lecteur d'écran avec REAPER.
@@ -26,6 +27,7 @@ package-reapack-description = ReaPack est un gestionnaire de paquets open source
 package-reakontrol-description = ReaKontrol fournit une intégration open source pour les claviers Native Instruments Komplete Kontrol. Installez-le si vous possédez un clavier série S MK2, série A, M-32 ou Kontrol MK3.
 package-jaws-scripts-description = Les scripts de Snowman améliorent la façon dont JAWS gère les différentes fenêtres de REAPER, tout en offrant un support Braille étendu et de nombreuses autres fonctionnalités. Notez que ces scripts sont conçus pour être utilisés avec OSARA, ils ne le remplacent pas. Pour une accessibilité optimale avec JAWS, vous devriez installer les deux.
 package-ffmpeg-description = Les bibliothèques partagées de FFmpeg permettent au décodeur vidéo de REAPER d'importer et de lire les formats vidéo et audio courants. FRABBIT installe le dossier bin du build GPL-shared de BtbN dans UserPlugins ; le niveau de correctif n'est pas récupérable à partir des noms de fichiers DLL seuls, donc les FFmpeg installés en externe sont signalés avec un indicateur `<majeur>.0.0`.
+package-syntherceptor-description = Syntherceptor est une voix SAPI 5 qui parle via NVDA : les applications qui dépendent de SAPI 5 — Komplete Kontrol, Surge XT — utilisent alors votre voix et vos réglages NVDA au lieu d'une voix système distincte. Cela évite aussi que deux voix parlent en même temps et permet d'interrompre la parole au clavier. FRABBIT exécute l'installateur du fabricant à votre place ; l'approbation administrateur est nécessaire. Installations REAPER standard uniquement : la voix s'installe à l'échelle du système, en dehors de tout dossier REAPER portable.
 package-surge-xt-description = Surge XT est un synthétiseur hybride gratuit et open source. FRABBIT exécute l'installateur du fabricant pour vous — il installe les formats VST3, CLAP, AU (macOS uniquement) et autonome à l'échelle du système pour que REAPER et d'autres DAW puissent charger Surge XT. Suit le canal nightly car la dernière version stable (1.3.4) date d'août 2024 et le projet publie désormais principalement via les nightlies. Installations REAPER standard uniquement : les données d'usine résident en dehors de tout dossier REAPER portable.
 
 # $reason est l'une des chaînes localisées "wizard-package-row-unavailable-*"

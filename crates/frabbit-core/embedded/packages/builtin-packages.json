@@ -188,6 +188,27 @@
         "windows": [],
         "macos": []
       }
+    },
+    {
+      "id": "syntherceptor",
+      "display_name": "Syntherceptor",
+      "display_name_key": "package-syntherceptor",
+      "display_description_key": "package-syntherceptor-description",
+      "package_kind": "user_plugin_binary",
+      "required": false,
+      "recommended": false,
+      "supported_platforms": ["windows"],
+      "supported_architectures": ["x64", "arm64", "arm64-ec"],
+      "latest_version_provider": "syntherceptor_snapshots",
+      "artifact_provider": "syntherceptor_snapshots",
+      "detectors": ["frabbit_receipt"],
+      "install_steps": ["run_upstream_installer"],
+      "uninstall_steps": [],
+      "backup_policy": "none",
+      "user_plugin_prefixes": [],
+      "user_plugin_suffixes": {
+        "windows": []
+      }
     }
   ]
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0] - 2026-08-20
+
+### Nouveautés
+
+- **Nouveau produit : Syntherceptor.** Syntherceptor est une voix SAPI 5 qui parle en utilisant NVDA. Les applications qui dépendent de SAPI 5 pour leur accessibilité — **Komplete Kontrol** et **Surge XT** au premier chef — cessent alors d'utiliser une voix système distincte et adoptent votre voix, votre débit et vos réglages NVDA. Cela évite aussi que deux voix parlent en même temps, et permet d'interrompre la parole au clavier. C'est le chaînon manquant entre deux produits déjà proposés par FRABBIT, ReaKontrol et Surge XT ; il est du même auteur que ReaKontrol, James Teh. FRABBIT télécharge et exécute l'installateur du fabricant à votre place, en mode silencieux.
+
+  Quelques précisions utiles :
+
+  - **L'approbation administrateur est nécessaire** : l'installateur écrit dans `C:\Program Files` et enregistre la voix pour toute la machine. FRABBIT demande donc l'élévation, comme il le fait pour les scripts JAWS.
+  - **Installations REAPER standard uniquement** : la voix s'installe à l'échelle du système, en dehors de tout dossier REAPER portable. Sur une cible portable, la case est donc désactivée avec la mention correspondante, plutôt que d'installer silencieusement ailleurs que là où vous l'attendez.
+  - **Si Syntherceptor est déjà installé à la main**, FRABBIT le détecte mais **ne peut pas lire sa version** : le fabricant inscrit toujours « 1.0 » dans la base de registre, quelle que soit la version réelle, et ses fichiers ne portent aucune information de version. FRABBIT affiche donc « installé, version inconnue » et propose de réinstaller par-dessus — c'est sans danger, et dès cette première installation par FRABBIT le suivi de version redevient exact.
+  - Windows uniquement : le projet ne publie aucune version macOS.
+
 ## [1.0.15] - 2026-08-05
 
 ### Corrections

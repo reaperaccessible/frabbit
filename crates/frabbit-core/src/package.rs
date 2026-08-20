@@ -12,6 +12,7 @@ pub const PACKAGE_REAKONTROL: &str = "reakontrol";
 pub const PACKAGE_JAWS_SCRIPTS: &str = "jaws-scripts";
 pub const PACKAGE_FFMPEG: &str = "ffmpeg";
 pub const PACKAGE_SURGE_XT: &str = "surge-xt";
+pub const PACKAGE_SYNTHERCEPTOR: &str = "syntherceptor";
 
 pub const BUILTIN_PACKAGE_MANIFEST_ID: &str = "builtin-packages.json";
 const BUILTIN_PACKAGE_MANIFEST: &str = include_str!("../embedded/packages/builtin-packages.json");
@@ -137,6 +138,15 @@ pub enum LatestVersionProvider {
     /// leading date numerics make `Version::cmp_lenient` a correct
     /// newer/older predicate without a dedicated comparator.
     SurgeXtNightly,
+    /// Syntherceptor's `snapshots` release tag on `jcsteh/syntherceptor`.
+    /// The tag is static like Surge XT's `Nightly`, but — crucially —
+    /// **cumulative**: every installer ever built stays attached to it.
+    /// The asset list must therefore be reduced by *maximum* version
+    /// (the ReaKontrol model), never by first match, because the GitHub
+    /// API gives no ordering guarantee for `assets[]`. Build identity
+    /// lives only in the filename
+    /// (`syntherceptor_<Y>.<M>.<D>.<build>.<sha>.exe`).
+    SyntherceptorSnapshots,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +176,12 @@ pub enum ArtifactProvider {
     /// resolver scans the same JSON the latest-version provider reads,
     /// so both sides see the same date/sha pair.
     SurgeXtNightly,
+    /// Single Windows installer in Syntherceptor's cumulative `snapshots`
+    /// release. One `.exe` carries both the x86 and x64 SAPI voice DLLs,
+    /// so there is no per-arch fan-out. The resolver applies the same
+    /// maximum-version reduction as the latest-version provider, so both
+    /// sides agree on which build they are talking about.
+    SyntherceptorSnapshots,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,8 +445,8 @@ mod tests {
     use crate::package::{
         ArtifactProvider, BackupPolicy, HostCapabilities, HostCapability, InstallStep,
         LatestVersionProvider, PACKAGE_JAWS_SCRIPTS, PACKAGE_OSARA, PACKAGE_REAKONTROL,
-        PACKAGE_REAPACK, PACKAGE_REAPER, PACKAGE_SURGE_XT, PACKAGE_SWS, PackageDetector,
-        PackageKind, SupportedPlatform, builtin_package_specs,
+        PACKAGE_REAPACK, PACKAGE_REAPER, PACKAGE_SURGE_XT, PACKAGE_SWS, PACKAGE_SYNTHERCEPTOR,
+        PackageDetector, PackageKind, SupportedPlatform, builtin_package_specs,
         default_desired_package_ids_for_host, embedded_package_manifest,
         embedded_package_manifest_source, package_specs_by_id, parse_package_manifest,
     };
@@ -440,7 +456,7 @@ mod tests {
         let manifest = embedded_package_manifest();
 
         assert_eq!(manifest.schema_version, 1);
-        assert_eq!(manifest.packages.len(), 8);
+        assert_eq!(manifest.packages.len(), 9);
         assert!(
             manifest
                 .packages
@@ -577,6 +593,40 @@ mod tests {
                 .contains(&PackageDetector::FileVersionMetadata)
         );
         assert!(surge.user_plugin_prefixes.is_empty());
+        let syntherceptor = manifest
+            .packages
+            .iter()
+            .find(|package| package.id == PACKAGE_SYNTHERCEPTOR)
+            .unwrap();
+        // Windows-only: upstream publishes no macOS asset at all.
+        assert_eq!(
+            syntherceptor.supported_platforms,
+            vec![SupportedPlatform::Windows]
+        );
+        // Must stay opt-in: `default_desired_packages_are_recommended_manifest_packages`
+        // asserts the recommended set is exactly [reaper, osara, sws].
+        assert!(!syntherceptor.recommended);
+        assert_eq!(
+            syntherceptor.latest_version_provider,
+            Some(LatestVersionProvider::SyntherceptorSnapshots)
+        );
+        assert_eq!(
+            syntherceptor.artifact_provider,
+            Some(ArtifactProvider::SyntherceptorSnapshots)
+        );
+        assert!(
+            syntherceptor
+                .install_steps
+                .contains(&InstallStep::RunUpstreamInstaller)
+        );
+        // Receipt only: the vendor installer hardcodes DisplayVersion to
+        // "1.0" and ships DLLs with no VERSIONINFO, so file-version
+        // metadata would find nothing and only muddy the diagnosis.
+        assert_eq!(
+            syntherceptor.detectors,
+            vec![PackageDetector::FrabbitReceipt]
+        );
+        assert!(syntherceptor.user_plugin_prefixes.is_empty());
     }
 
     #[test]

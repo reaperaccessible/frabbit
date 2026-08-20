@@ -3,6 +3,7 @@ pub(crate) mod osara;
 mod reaper;
 mod surge_xt;
 mod sws;
+mod syntherceptor;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,7 +38,7 @@ use self::osara::osara_manual_steps;
 use self::reaper::reaper_manual_steps;
 use self::sws::sws_manual_steps;
 use crate::upstream::{
-    execute_planned_execution, verify_planned_execution_freshness, verify_planned_execution_paths,
+    execute_planned_execution, verify_planned_execution_freshness,
     verify_planned_execution_paths_settling,
 };
 
@@ -335,6 +336,9 @@ fn automation_support_dispatch(
             jaws_scripts::automation_support_for(kind, platform)
         }
         crate::package::PACKAGE_SURGE_XT => surge_xt::automation_support_for(kind, platform),
+        crate::package::PACKAGE_SYNTHERCEPTOR => {
+            syntherceptor::automation_support_for(kind, platform)
+        }
         _ => None,
     };
     if let Some(verdict) = per_package {
@@ -1121,6 +1125,9 @@ fn receipt_paths_for_artifact(
         crate::package::PACKAGE_SURGE_XT => {
             paths.extend(surge_xt::receipt_paths(artifact.platform));
         }
+        crate::package::PACKAGE_SYNTHERCEPTOR => {
+            paths.extend(syntherceptor::receipt_paths(artifact.platform));
+        }
         _ => {}
     }
 
@@ -1411,6 +1418,12 @@ fn package_requires_elevation(
     }
     match artifact.package_id.as_str() {
         crate::package::PACKAGE_JAWS_SCRIPTS => true,
+        // Syntherceptor's NSIS installer declares requireAdministrator
+        // and writes into Program Files plus HKLM. Like the JAWS scripts
+        // package — and unlike Surge XT, whose Inno Setup installer
+        // raises its own UAC prompt — running it `/S` from an unelevated
+        // parent shows nothing and silently installs nothing at all.
+        crate::package::PACKAGE_SYNTHERCEPTOR => true,
         crate::package::PACKAGE_REAPER => !target_likely_portable(resource_path, target_app_path),
         _ => false,
     }
@@ -1461,6 +1474,9 @@ fn installer_arguments_for_artifact(
         }
         crate::package::PACKAGE_SURGE_XT => {
             surge_xt::installer_arguments(artifact.kind, artifact.platform)
+        }
+        crate::package::PACKAGE_SYNTHERCEPTOR => {
+            syntherceptor::installer_arguments(artifact.kind, artifact.platform)
         }
         _ => None,
     };
@@ -1634,6 +1650,9 @@ fn planned_verification_paths(
         }
         crate::package::PACKAGE_JAWS_SCRIPTS => jaws_scripts::verification_paths(),
         crate::package::PACKAGE_SURGE_XT => surge_xt::verification_paths(artifact.platform),
+        crate::package::PACKAGE_SYNTHERCEPTOR => {
+            syntherceptor::verification_paths(artifact.platform)
+        }
         _ => vec![resource_path.to_path_buf()],
     };
 
@@ -1674,6 +1693,7 @@ fn package_title_name(package_id: &str) -> &'static str {
         crate::package::PACKAGE_REAKONTROL => "ReaKontrol",
         crate::package::PACKAGE_JAWS_SCRIPTS => jaws_scripts::TITLE,
         crate::package::PACKAGE_SURGE_XT => surge_xt::TITLE,
+        crate::package::PACKAGE_SYNTHERCEPTOR => syntherceptor::TITLE,
         _ => "package",
     }
 }

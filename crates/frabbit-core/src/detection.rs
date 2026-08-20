@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::package::{
     PACKAGE_FFMPEG, PACKAGE_JAWS_SCRIPTS, PACKAGE_OSARA, PACKAGE_REAKONTROL, PACKAGE_REAPACK,
-    PACKAGE_SURGE_XT, PACKAGE_SWS, PackageSpec, builtin_package_specs,
+    PACKAGE_SURGE_XT, PACKAGE_SWS, PACKAGE_SYNTHERCEPTOR, PackageSpec, builtin_package_specs,
 };
 use crate::reapack::package_owner_for_file;
 use crate::receipt::{ReceiptVerification, load_install_state, verify_package_receipt};
@@ -176,6 +176,15 @@ pub(crate) fn detect_component_with_probes(
         if spec.id == PACKAGE_SURGE_XT
             && let Some(detection) =
                 detect_surge_xt_vendor_files(spec, platform, uninstall_display_version)
+        {
+            return Ok(detection);
+        }
+        // Syntherceptor also lives entirely outside <resource>/UserPlugins
+        // (SAPI voice DLLs in Program Files, voice token in the Speech
+        // registry hive), but unlike Surge XT its uninstall key carries no
+        // usable version — see the hook for why we report presence only.
+        if spec.id == PACKAGE_SYNTHERCEPTOR
+            && let Some(detection) = detect_syntherceptor_vendor_files(spec, platform)
         {
             return Ok(detection);
         }
@@ -1081,6 +1090,72 @@ fn detect_jaws_scripts_via_uninstall_exe(spec: &PackageSpec) -> Option<Component
         files: vec![uninstall_exe],
         notes: vec![
             "Version came from the JAWS-for-REAPER scripts vendor uninstaller's FileVersion resource."
+                .to_string(),
+        ],
+    })
+}
+
+/// Literal name of the Programs-and-Features uninstall key Syntherceptor's
+/// NSIS installer writes. NSIS uses the plain product name here, not an
+/// Inno Setup-style `<GUID>_is1` key.
+const SYNTHERCEPTOR_NSIS_UNINSTALL_KEY: &str = "Syntherceptor";
+
+/// Detect a Syntherceptor install by presence only — deliberately without
+/// a version.
+///
+/// Syntherceptor writes nothing under `<resource>/UserPlugins`: the SAPI
+/// voice DLLs land in Program Files and the voice token in the Speech
+/// registry hive. The NSIS uninstall key is the presence signal, but its
+/// `DisplayVersion` is hardcoded to "1.0" upstream and never tracks the
+/// real build, and the installed DLLs carry no VERSIONINFO resource. So
+/// there is no honest on-disk version to report: we return
+/// `version: None` and let the FRABBIT receipt (checked earlier in the
+/// pipeline, at higher confidence) carry the version we actually
+/// installed.
+///
+/// Consequence, by design: a pre-existing manual install reads as
+/// "installed, version unknown", so FRABBIT offers to (re)install over
+/// it. The NSIS `/S` path is idempotent, so that is harmless, and the
+/// receipt it produces restores proper version tracking from then on.
+///
+/// `read_uninstall_value` sweeps HKCU, then HKLM 64-bit, then
+/// HKLM\WoW6432Node, so the key is found whichever hive the installer
+/// used. Always `None` off Windows.
+fn detect_syntherceptor_vendor_files(
+    spec: &PackageSpec,
+    platform: Platform,
+) -> Option<ComponentDetection> {
+    if !matches!(platform, Platform::Windows) {
+        return None;
+    }
+    let install_location = frabbit_platform::read_uninstall_value(
+        SYNTHERCEPTOR_NSIS_UNINSTALL_KEY,
+        "InstallLocation",
+    )?;
+    let trimmed = install_location.trim().trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let root = PathBuf::from(trimmed);
+    let files: Vec<PathBuf> = [
+        root.join("x64").join("syntherceptor.dll"),
+        root.join("x86").join("syntherceptor.dll"),
+    ]
+    .into_iter()
+    .filter(|path| path.is_file())
+    .collect();
+    Some(ComponentDetection {
+        package_id: spec.id.clone(),
+        display_name: spec.display_name.clone(),
+        installed: true,
+        version: None,
+        detector: "syntherceptor-nsis-uninstall-key".to_string(),
+        confidence: Confidence::Medium,
+        files,
+        notes: vec![
+            "Syntherceptor is installed, but its installed version cannot be read: the vendor \
+             hardcodes DisplayVersion to \"1.0\" and ships no file version resource. Installing \
+             through FRABBIT records the exact version in the FRABBIT receipt."
                 .to_string(),
         ],
     })

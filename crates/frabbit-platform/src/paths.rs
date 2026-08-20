@@ -38,6 +38,15 @@ pub fn windows_program_files_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// `%ProgramFiles%` only — the native (64-bit on modern Windows) program
+/// root. Use this for install-target / verification code that needs to
+/// assert *the* path a 64-bit installer wrote into, rather than scanning
+/// both architecture roots the way [`windows_program_files_dirs`] does
+/// for detection. Returns `None` on hosts where the variable isn't set.
+pub fn windows_program_files_dir() -> Option<PathBuf> {
+    env::var_os("ProgramFiles").map(PathBuf::from)
+}
+
 /// `%CommonProgramFiles%` and `%CommonProgramFiles(x86)%` (in that order)
 /// on Windows. The 64-bit (`%CommonProgramFiles%`) entry resolves to
 /// `C:\Program Files\Common Files` for a native x64 process and is the

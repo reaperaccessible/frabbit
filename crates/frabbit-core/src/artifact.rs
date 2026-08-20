@@ -15,16 +15,17 @@ use crate::latest::{
     FFMPEG_GYAN_VERSION_URL, FFMPEG_GYAN_X64_ARCHIVE_URL, FFMPEG_SUPPORTED_MAJOR,
     FFMPEG_TORDONA_ARM64_RELEASES_URL, JAWS_FOR_REAPER_HFS_BASE, JAWS_FOR_REAPER_HFS_FOLDER,
     OSARA_UPDATE_URL, REAKONTROL_GITHUB_LATEST_URL, REAPACK_GITHUB_LATEST_URL, REAPER_DOWNLOAD_URL,
-    SURGE_XT_NIGHTLY_URL, SWS_HOME_URL, parse_ffmpeg_gyan_release_version,
-    parse_github_latest_release_json, parse_osara_update_json, parse_reaper_latest_version,
-    parse_sws_latest_version, pick_ffmpeg_tordona_release, pick_jaws_for_reaper_version,
-    reakontrol_version_from_asset_name, surge_xt_version_from_macos_asset,
-    surge_xt_version_from_windows_asset,
+    SURGE_XT_NIGHTLY_URL, SWS_HOME_URL, SYNTHERCEPTOR_SNAPSHOTS_URL,
+    parse_ffmpeg_gyan_release_version, parse_github_latest_release_json, parse_osara_update_json,
+    parse_reaper_latest_version, parse_sws_latest_version, pick_ffmpeg_tordona_release,
+    pick_jaws_for_reaper_version, reakontrol_version_from_asset_name,
+    surge_xt_version_from_macos_asset, surge_xt_version_from_windows_asset,
+    syntherceptor_version_from_asset_name,
 };
 use crate::model::{Architecture, Platform};
 use crate::package::{
     PACKAGE_FFMPEG, PACKAGE_JAWS_SCRIPTS, PACKAGE_OSARA, PACKAGE_REAKONTROL, PACKAGE_REAPACK,
-    PACKAGE_REAPER, PACKAGE_SURGE_XT, PACKAGE_SWS,
+    PACKAGE_REAPER, PACKAGE_SURGE_XT, PACKAGE_SWS, PACKAGE_SYNTHERCEPTOR,
 };
 use crate::progress::{ProgressEvent, ProgressReporter};
 use crate::version::Version;
@@ -108,6 +109,9 @@ pub fn resolve_latest_artifacts(
             PACKAGE_JAWS_SCRIPTS => resolve_jaws_scripts_artifact(&client, platform, architecture)?,
             PACKAGE_FFMPEG => resolve_ffmpeg_artifact(&client, platform, architecture)?,
             PACKAGE_SURGE_XT => resolve_surge_xt_artifact(&client, platform, architecture)?,
+            PACKAGE_SYNTHERCEPTOR => {
+                resolve_syntherceptor_artifact(&client, platform, architecture)?
+            }
             _ => {
                 return Err(FrabbitError::NoArtifactFound {
                     package_id: package_id.clone(),
@@ -137,6 +141,10 @@ pub fn expected_artifact_kind(
         PACKAGE_JAWS_SCRIPTS => Ok(ArtifactKind::Installer),
         PACKAGE_FFMPEG => expected_ffmpeg_artifact_kind(platform, architecture),
         PACKAGE_SURGE_XT => Ok(expected_surge_xt_artifact_kind(platform)),
+        // Must be listed here as well as in the resolver:
+        // `package_automation_support` calls this, and a missing entry
+        // greys the package out in the wizard with no explanation.
+        PACKAGE_SYNTHERCEPTOR => Ok(ArtifactKind::Installer),
         _ => Err(FrabbitError::NoArtifactFound {
             package_id: package_id.to_string(),
             platform,
@@ -788,6 +796,95 @@ fn resolve_reakontrol_artifact_from_release_body(
 
 fn expected_reakontrol_artifact_kind(_platform: Platform) -> Result<ArtifactKind> {
     Ok(ArtifactKind::Archive)
+}
+
+/// Resolve the Windows installer from Syntherceptor's cumulative
+/// `snapshots` release.
+///
+/// Two things differ from the Surge XT resolver this is otherwise shaped
+/// after:
+/// - The tag holds *every* installer ever published and the API gives no
+///   ordering guarantee, so we reduce by **maximum** version instead of
+///   taking the first match — the same rule
+///   [`crate::latest::parse_syntherceptor_snapshots_release`] applies.
+///   Both sides share `syntherceptor_version_from_asset_name`, which is
+///   what keeps "update to X" and "download Y" in agreement across the
+///   two independent HTTP calls.
+/// - No per-arch fan-out: one `.exe` carries both the x86 and x64 SAPI
+///   voice DLLs, hence `Architecture::Universal` in the descriptor.
+fn resolve_syntherceptor_artifact(
+    client: &Client,
+    platform: Platform,
+    architecture: Architecture,
+) -> Result<ArtifactDescriptor> {
+    let body = http_get_text(client, SYNTHERCEPTOR_SNAPSHOTS_URL)?;
+    resolve_syntherceptor_artifact_from_release_body(&body, platform, architecture)
+}
+
+/// Body-only half of [`resolve_syntherceptor_artifact`], split out so the
+/// asset-selection rule can be unit-tested against a fixed payload
+/// without any network access.
+fn resolve_syntherceptor_artifact_from_release_body(
+    body: &str,
+    platform: Platform,
+    architecture: Architecture,
+) -> Result<ArtifactDescriptor> {
+    if !matches!(platform, Platform::Windows) {
+        return Err(FrabbitError::NoArtifactFound {
+            package_id: PACKAGE_SYNTHERCEPTOR.to_string(),
+            platform,
+            architecture,
+        });
+    }
+
+    let value: Value = serde_json::from_str(body).map_err(|source| FrabbitError::RemoteData {
+        url: SYNTHERCEPTOR_SNAPSHOTS_URL.to_string(),
+        message: source.to_string(),
+    })?;
+    let assets = value
+        .get("assets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| FrabbitError::RemoteData {
+            url: SYNTHERCEPTOR_SNAPSHOTS_URL.to_string(),
+            message: "missing array field: assets".to_string(),
+        })?;
+
+    let mut best: Option<(crate::version::Version, String, String)> = None;
+    for asset in assets {
+        let Some(name) = asset.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(url) = asset.get("browser_download_url").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(version) = syntherceptor_version_from_asset_name(name) else {
+            continue;
+        };
+        best = Some(match best {
+            Some((current_version, current_name, current_url))
+                if current_version.cmp_lenient(&version).is_ge() =>
+            {
+                (current_version, current_name, current_url)
+            }
+            _ => (version, name.to_string(), url.to_string()),
+        });
+    }
+
+    let (version, file_name, url) = best.ok_or_else(|| FrabbitError::NoArtifactFound {
+        package_id: PACKAGE_SYNTHERCEPTOR.to_string(),
+        platform,
+        architecture,
+    })?;
+
+    Ok(ArtifactDescriptor {
+        package_id: PACKAGE_SYNTHERCEPTOR.to_string(),
+        version,
+        platform,
+        architecture: Architecture::Universal,
+        kind: ArtifactKind::Installer,
+        url,
+        file_name,
+    })
 }
 
 /// Resolve the per-platform Surge XT nightly artifact. Both Windows and
@@ -1557,6 +1654,107 @@ mod tests {
             resolve_surge_xt_artifact_from_release_body(body, Platform::Windows, Architecture::X64)
                 .unwrap_err();
         assert!(matches!(error, FrabbitError::NoArtifactFound { .. }));
+    }
+
+    /// Syntherceptor's `snapshots` tag is cumulative, and the GitHub API
+    /// promises no ordering for `assets[]`. The newest build is placed
+    /// deliberately in the middle here: a first-match resolver (the Surge
+    /// XT rule, safe only for a single-build tag) would return the wrong
+    /// installer.
+    #[test]
+    fn resolves_the_highest_syntherceptor_snapshot_not_the_first_listed() {
+        let body = r#"{
+            "tag_name": "snapshots",
+            "assets": [
+                {
+                    "name": "syntherceptor_2025.12.23.5.aaaaaaaa.exe",
+                    "browser_download_url": "https://github.com/jcsteh/syntherceptor/releases/download/snapshots/syntherceptor_2025.12.23.5.aaaaaaaa.exe"
+                },
+                {
+                    "name": "syntherceptor_2026.6.25.19.cb5c0899.exe",
+                    "browser_download_url": "https://github.com/jcsteh/syntherceptor/releases/download/snapshots/syntherceptor_2026.6.25.19.cb5c0899.exe"
+                },
+                {
+                    "name": "syntherceptor_2026.3.4.11.bbbbbbbb.exe",
+                    "browser_download_url": "https://github.com/jcsteh/syntherceptor/releases/download/snapshots/syntherceptor_2026.3.4.11.bbbbbbbb.exe"
+                }
+            ]
+        }"#;
+
+        let artifact = super::resolve_syntherceptor_artifact_from_release_body(
+            body,
+            Platform::Windows,
+            Architecture::X64,
+        )
+        .unwrap();
+
+        assert_eq!(artifact.kind, ArtifactKind::Installer);
+        assert_eq!(artifact.version.raw(), "2026.6.25.19.cb5c0899");
+        assert_eq!(
+            artifact.file_name,
+            "syntherceptor_2026.6.25.19.cb5c0899.exe"
+        );
+        // One .exe carries both the x86 and x64 voice DLLs.
+        assert_eq!(artifact.architecture, Architecture::Universal);
+
+        // The load-bearing invariant: the version announced by the
+        // latest-version provider and the artifact actually downloaded
+        // must be the same build. The two run as separate HTTP calls with
+        // no shared cache, so only an identical selection rule keeps them
+        // in agreement.
+        let announced =
+            crate::latest::parse_syntherceptor_snapshots_release(body, "https://example.test")
+                .unwrap();
+        assert_eq!(announced.raw(), artifact.version.raw());
+        assert!(artifact.url.contains(artifact.version.raw()));
+    }
+
+    #[test]
+    fn syntherceptor_ignores_companion_assets_and_non_windows_targets() {
+        let body = r#"{
+            "tag_name": "snapshots",
+            "assets": [
+                {
+                    "name": "syntherceptor_2026.6.25.19.cb5c0899-debug.exe",
+                    "browser_download_url": "https://example.test/debug.exe"
+                },
+                {
+                    "name": "syntherceptor_2026.6.25.19.cb5c0899.zip",
+                    "browser_download_url": "https://example.test/symbols.zip"
+                }
+            ]
+        }"#;
+
+        // Neither companion asset matches the strict grammar, so there is
+        // nothing installable rather than a poisoned version.
+        let error = super::resolve_syntherceptor_artifact_from_release_body(
+            body,
+            Platform::Windows,
+            Architecture::X64,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("syntherceptor"));
+
+        // Upstream publishes no macOS asset at all.
+        let macos = super::resolve_syntherceptor_artifact_from_release_body(
+            r#"{"assets":[]}"#,
+            Platform::MacOs,
+            Architecture::Arm64,
+        );
+        assert!(macos.is_err());
+    }
+
+    #[test]
+    fn syntherceptor_expected_artifact_kind_is_an_installer() {
+        // Must be wired here too: package_automation_support calls this,
+        // and a missing entry greys the row out with no explanation.
+        let kind = super::expected_artifact_kind(
+            crate::package::PACKAGE_SYNTHERCEPTOR,
+            Platform::Windows,
+            Architecture::X64,
+        )
+        .unwrap();
+        assert_eq!(kind, ArtifactKind::Installer);
     }
 
     #[test]

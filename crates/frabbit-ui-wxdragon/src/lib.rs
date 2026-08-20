@@ -28,8 +28,8 @@ use frabbit_core::operation::{
     package_automation_support, preview_manual_instruction,
 };
 use frabbit_core::package::{
-    HostCapabilities, PACKAGE_JAWS_SCRIPTS, PACKAGE_OSARA, PACKAGE_SURGE_XT, PackageSpec,
-    builtin_package_specs, detect_host_capabilities, host_supports_package,
+    HostCapabilities, PACKAGE_JAWS_SCRIPTS, PACKAGE_OSARA, PACKAGE_SURGE_XT, PACKAGE_SYNTHERCEPTOR,
+    PackageSpec, builtin_package_specs, detect_host_capabilities, host_supports_package,
 };
 use frabbit_core::plan::{
     AvailablePackage, InstallPlan, PlanAction, PlanActionKind, build_install_plan,
@@ -1315,14 +1315,20 @@ pub fn wizard_package_plan_for_target_with_available(
     // the same constraint for a different reason: its vendor installer
     // writes the VST3 bundle to the system VST3 root and the factory
     // data to ProgramData / /Library/Application Support, none of which
-    // live inside a portable REAPER folder. Mark both rows as
-    // unavailable so the checklist disables their checkboxes and each
-    // row label carries a localized "(requires standard installation)"
-    // indicator — more discoverable than a separate wizard-notes
-    // paragraph.
+    // live inside a portable REAPER folder. Syntherceptor is a third
+    // case with the same outcome: it is a system-wide SAPI 5 voice, so
+    // its installer writes to Program Files and registers the voice
+    // token in HKLM — nothing about it is scoped to a REAPER folder.
+    // Mark these rows as unavailable so the checklist disables their
+    // checkboxes and each row label carries a localized "(requires
+    // standard installation)" indicator — more discoverable than a
+    // separate wizard-notes paragraph.
     if target.is_some_and(|target| target.portable) {
         for row in &mut package_rows {
-            if row.package_id == PACKAGE_JAWS_SCRIPTS || row.package_id == PACKAGE_SURGE_XT {
+            if row.package_id == PACKAGE_JAWS_SCRIPTS
+                || row.package_id == PACKAGE_SURGE_XT
+                || row.package_id == PACKAGE_SYNTHERCEPTOR
+            {
                 mark_row_unavailable(&localizer, row, "wizard-package-row-unavailable-portable");
             }
         }
@@ -4258,6 +4264,21 @@ mod tests {
             surge.unavailability_reason.is_some(),
             "the gate should attach a localized reason so screen readers announce why"
         );
+
+        // Syntherceptor is a system-wide SAPI 5 voice: its installer
+        // writes to Program Files and HKLM, so nothing about it is scoped
+        // to a portable REAPER folder either.
+        let syntherceptor = plan
+            .package_rows
+            .iter()
+            .find(|row| row.package_id == frabbit_core::package::PACKAGE_SYNTHERCEPTOR)
+            .expect("Syntherceptor row should appear in the package list");
+        assert!(
+            !syntherceptor.available_for_target,
+            "Syntherceptor must be marked unavailable on a portable REAPER target"
+        );
+        assert!(!syntherceptor.selected);
+        assert!(syntherceptor.unavailability_reason.is_some());
     }
 
     #[cfg(target_os = "windows")]

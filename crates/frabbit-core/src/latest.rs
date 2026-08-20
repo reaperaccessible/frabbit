@@ -5,7 +5,7 @@ use crate::error::{FrabbitError, Result};
 use crate::hfs::{HfsListEntry, fetch_file_list, parse_get_file_list_response};
 use crate::package::{
     PACKAGE_FFMPEG, PACKAGE_JAWS_SCRIPTS, PACKAGE_OSARA, PACKAGE_REAKONTROL, PACKAGE_REAPACK,
-    PACKAGE_REAPER, PACKAGE_SURGE_XT, PACKAGE_SWS,
+    PACKAGE_REAPER, PACKAGE_SURGE_XT, PACKAGE_SWS, PACKAGE_SYNTHERCEPTOR,
 };
 use crate::plan::AvailablePackage;
 use crate::version::Version;
@@ -61,6 +61,15 @@ pub const FFMPEG_SUPPORTED_MAJOR: u64 = 8;
 /// nightlies.
 pub const SURGE_XT_NIGHTLY_URL: &str =
     "https://api.github.com/repos/surge-synthesizer/surge/releases/tags/Nightly";
+/// Syntherceptor's rolling `snapshots` release. Unlike Surge XT's
+/// `Nightly` tag, this one is *cumulative*: every installer ever built
+/// stays attached to it, so the asset list must be reduced by maximum
+/// version rather than by first match — the GitHub API guarantees no
+/// ordering for `assets[]`. Build identity lives entirely in the asset
+/// filename (`syntherceptor_<Y>.<M>.<D>.<build>.<sha>.exe`); nothing
+/// upstream exposes it as a release name or tag.
+pub const SYNTHERCEPTOR_SNAPSHOTS_URL: &str =
+    "https://api.github.com/repos/jcsteh/syntherceptor/releases/tags/snapshots";
 /// HFS root that hosts the JAWS-for-REAPER scripts archive (rejetto HFS).
 pub const JAWS_FOR_REAPER_HFS_BASE: &str = "https://hoard.reaperaccessibility.com";
 /// Folder under that root where the versioned `*.zip` lives. The exact folder
@@ -228,7 +237,7 @@ fn build_http_client() -> Result<Client> {
         })
 }
 
-fn providers() -> [(&'static str, &'static str, VersionParser); 7] {
+fn providers() -> [(&'static str, &'static str, VersionParser); 8] {
     [
         (
             PACKAGE_REAPER,
@@ -264,6 +273,11 @@ fn providers() -> [(&'static str, &'static str, VersionParser); 7] {
             PACKAGE_SURGE_XT,
             SURGE_XT_NIGHTLY_URL,
             parse_surge_xt_nightly_release as VersionParser,
+        ),
+        (
+            PACKAGE_SYNTHERCEPTOR,
+            SYNTHERCEPTOR_SNAPSHOTS_URL,
+            parse_syntherceptor_snapshots_release as VersionParser,
         ),
     ]
 }
@@ -407,6 +421,86 @@ pub fn parse_surge_xt_nightly_release(body: &str, url: &str) -> Result<Version> 
         message: "no Surge XT nightly setup/dmg asset matched the expected name pattern"
             .to_string(),
     })
+}
+
+/// Highest version among the installers attached to Syntherceptor's
+/// `snapshots` release.
+///
+/// The tag is cumulative — every installer ever published stays attached
+/// to it — and the GitHub API makes no ordering promise for `assets[]`.
+/// Taking the first match (the Surge XT approach, safe there because
+/// `Nightly` only ever holds one build) would therefore return an
+/// arbitrary build. We reduce by maximum instead, the way ReaKontrol
+/// does, so the answer is stable regardless of array order.
+///
+/// The artifact resolver applies the *same* reduction over the same JSON
+/// via [`syntherceptor_version_from_asset_name`]. Both sides fetch
+/// independently (no shared cache), so keeping one shared extractor is
+/// what guarantees the plan announces the build it actually downloads.
+pub fn parse_syntherceptor_snapshots_release(body: &str, url: &str) -> Result<Version> {
+    let value: Value = serde_json::from_str(body).map_err(|source| FrabbitError::RemoteData {
+        url: url.to_string(),
+        message: source.to_string(),
+    })?;
+    let assets = value
+        .get("assets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| FrabbitError::RemoteData {
+            url: url.to_string(),
+            message: "missing array field: assets".to_string(),
+        })?;
+
+    let mut latest: Option<Version> = None;
+    for asset in assets {
+        let Some(name) = asset.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(version) = syntherceptor_version_from_asset_name(name) else {
+            continue;
+        };
+        latest = Some(match latest {
+            Some(current) if current.cmp_lenient(&version).is_ge() => current,
+            _ => version,
+        });
+    }
+
+    latest.ok_or_else(|| FrabbitError::RemoteData {
+        url: url.to_string(),
+        message: "no Syntherceptor snapshot asset matched the expected name pattern".to_string(),
+    })
+}
+
+/// Extract the build token from `syntherceptor_<Y>.<M>.<D>.<build>.<sha>.exe`
+/// and return it verbatim as a `Version` (sha included, like Surge XT).
+///
+/// Validation is deliberately strict — prefix, `.exe` suffix, four numeric
+/// fields, hex sha — so a future companion asset (`-debug`, a `.zip`, a
+/// symbols bundle) can never poison the version pick. `Version::parse`
+/// alone would accept almost any string containing a digit.
+///
+/// `Version::raw()` becomes a cache path component, so the token must
+/// never contain `/`, `\` or `:`; the accepted grammar here guarantees
+/// that.
+pub(crate) fn syntherceptor_version_from_asset_name(name: &str) -> Option<Version> {
+    let stem = name.strip_suffix(".exe")?;
+    let token = stem.strip_prefix("syntherceptor_")?;
+    let parts: Vec<&str> = token.split('.').collect();
+    // Expect ["<year>", "<month>", "<day>", "<build>", "<sha>"].
+    if parts.len() != 5 {
+        return None;
+    }
+    let (numeric, sha) = parts.split_at(4);
+    if !numeric
+        .iter()
+        .all(|field| !field.is_empty() && field.chars().all(|ch| ch.is_ascii_digit()))
+    {
+        return None;
+    }
+    let sha = sha[0];
+    if sha.is_empty() || !sha.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    Version::parse(token).ok()
 }
 
 /// Collect the `assets[].name` strings from a Surge XT `Nightly` release
@@ -668,13 +762,15 @@ mod tests {
     use super::{
         FFMPEG_GYAN_VERSION_URL, FFMPEG_TORDONA_ARM64_RELEASES_URL, OSARA_UPDATE_URL,
         REAKONTROL_GITHUB_LATEST_URL, REAPACK_GITHUB_LATEST_URL, REAPER_DOWNLOAD_URL,
-        SURGE_XT_NIGHTLY_URL, SWS_HOME_URL, ffmpeg_version_from_tordona_tag,
-        jaws_for_reaper_listing_url, jaws_for_reaper_version_from_filename,
-        parse_ffmpeg_gyan_release_version, parse_github_latest_release_json,
-        parse_jaws_for_reaper_listing, parse_osara_update_json, parse_reakontrol_snapshot_version,
-        parse_reaper_latest_version, parse_surge_xt_nightly_release, parse_sws_latest_version,
-        pick_ffmpeg_tordona_release, reakontrol_version_from_asset_name,
-        surge_xt_version_from_macos_asset, surge_xt_version_from_windows_asset,
+        SURGE_XT_NIGHTLY_URL, SWS_HOME_URL, SYNTHERCEPTOR_SNAPSHOTS_URL,
+        ffmpeg_version_from_tordona_tag, jaws_for_reaper_listing_url,
+        jaws_for_reaper_version_from_filename, parse_ffmpeg_gyan_release_version,
+        parse_github_latest_release_json, parse_jaws_for_reaper_listing, parse_osara_update_json,
+        parse_reakontrol_snapshot_version, parse_reaper_latest_version,
+        parse_surge_xt_nightly_release, parse_sws_latest_version,
+        parse_syntherceptor_snapshots_release, pick_ffmpeg_tordona_release,
+        reakontrol_version_from_asset_name, surge_xt_version_from_macos_asset,
+        surge_xt_version_from_windows_asset, syntherceptor_version_from_asset_name,
     };
 
     #[test]
@@ -817,6 +913,68 @@ mod tests {
         }"#;
         let error = parse_surge_xt_nightly_release(body, SURGE_XT_NIGHTLY_URL).unwrap_err();
         assert!(error.to_string().contains("Surge XT"));
+    }
+
+    #[test]
+    #[test]
+    fn extracts_syntherceptor_version_from_asset_name() {
+        let version =
+            syntherceptor_version_from_asset_name("syntherceptor_2026.6.25.19.cb5c0899.exe")
+                .unwrap();
+        // The sha stays in the token, like Surge XT: the four leading
+        // numeric fields dominate ordering, and the token doubles as a
+        // cache-path component (no `/`, `\` or `:` in this grammar).
+        assert_eq!(version.raw(), "2026.6.25.19.cb5c0899");
+    }
+
+    #[test]
+    fn rejects_syntherceptor_asset_names_that_are_not_the_installer() {
+        // A future companion asset must never poison the version pick,
+        // which `Version::parse` alone would allow (it accepts nearly any
+        // string containing a digit).
+        for name in [
+            "syntherceptor_2026.6.25.19.cb5c0899.zip", // not an .exe
+            "syntherceptor_2026.6.25.19.cb5c0899-debug.exe", // sha not hex
+            "syntherceptor_2026.6.25.cb5c0899.exe",    // only three numeric fields
+            "syntherceptor_2026.6.25.19.20.cb5c0899.exe", // too many fields
+            "syntherceptor_.exe",
+            "SomethingElse_2026.6.25.19.cb5c0899.exe", // wrong prefix
+            "README.md",
+        ] {
+            assert!(
+                syntherceptor_version_from_asset_name(name).is_none(),
+                "should have rejected: {name}"
+            );
+        }
+    }
+
+    /// The `snapshots` tag is cumulative — eight installers today — and
+    /// the GitHub API gives no ordering guarantee for `assets[]`. The
+    /// newest build sits in the middle here on purpose: a first-match
+    /// parser would return the wrong version.
+    #[test]
+    fn picks_highest_syntherceptor_snapshot_from_shuffled_assets() {
+        let body = r#"{
+            "tag_name": "snapshots",
+            "assets": [
+                {"name": "syntherceptor_2026.3.4.11.bbbbbbbb.exe"},
+                {"name": "syntherceptor_2025.12.23.5.aaaaaaaa.exe"},
+                {"name": "syntherceptor_2026.6.25.19.cb5c0899.exe"},
+                {"name": "syntherceptor_2026.1.9.7.cccccccc.exe"},
+                {"name": "README.md"}
+            ]
+        }"#;
+        let version =
+            parse_syntherceptor_snapshots_release(body, SYNTHERCEPTOR_SNAPSHOTS_URL).unwrap();
+        assert_eq!(version.raw(), "2026.6.25.19.cb5c0899");
+    }
+
+    #[test]
+    fn rejects_syntherceptor_release_with_no_matching_assets() {
+        let body = r#"{"tag_name": "snapshots", "assets": [{"name": "README.md"}]}"#;
+        let error =
+            parse_syntherceptor_snapshots_release(body, SYNTHERCEPTOR_SNAPSHOTS_URL).unwrap_err();
+        assert!(error.to_string().contains("Syntherceptor"));
     }
 
     #[test]
