@@ -30,9 +30,9 @@ pub const CONFIG_REAPER_ACCESSIBILITY_REPACK_REMOTE: &str =
 
 /// Stable id for the always-on "curate ReaPack defaults" action FRABBIT
 /// runs whenever ReaPack is installed or already present: it writes
-/// `[general] version` and `[install] autoinstall=0` into `reapack.ini`
-/// so ReaPack never seeds its default repositories nor mass-installs
-/// scripts on the first synchronize. This is *not* a user-selectable
+/// `[general] version` and `[install] autoinstall=1` into `reapack.ini`
+/// so ReaPack never seeds its default repositories, while the ones that
+/// are configured (ReaperAccessible) install on every synchronize. This is *not* a user-selectable
 /// step — FRABBIT must not impose repositories, so the safe defaults are
 /// applied unconditionally rather than offered as an opt-in row.
 pub const CONFIG_REAPACK_CURATED_DEFAULTS: &str = "reapack-curated-defaults";
@@ -509,7 +509,7 @@ mod tests {
             std::fs::read_to_string(dir.path().join(crate::reapack::REAPACK_INI_RELATIVE_PATH))
                 .unwrap();
         assert!(ini.contains("version=4"));
-        assert!(ini.contains("autoinstall=0"));
+        assert!(ini.contains("autoinstall=1"));
 
         // Second run finds the config it wrote and leaves it untouched.
         let again = apply_reapack_curated_defaults(dir.path(), false).unwrap();

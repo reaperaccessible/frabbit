@@ -130,10 +130,12 @@ pub enum CuratedDefaultsOutcome {
 /// * `[general] version` is set to [`REAPACK_CURATED_VERSION`], which
 ///   stops ReaPack's first-launch migration from seeding its default
 ///   ReaTeam / MPL repositories.
-/// * `[install] autoinstall` is set to `0`, so even the one repository
-///   ReaPack always re-adds for its own updates (`reapack.com`, which
-///   cannot be permanently removed) never mass-installs packages when the
-///   user synchronizes.
+/// * `[install] autoinstall` is set to `1` ("Install new packages when
+///   synchronizing"), so the repositories that *are* configured — the
+///   ReaperAccessible one FRABBIT adds, plus `reapack.com` for ReaPack's
+///   own updates — install and stay complete on every synchronize. This is
+///   safe only because the version marker above keeps the thousands of
+///   default ReaTeam / MPL scripts out.
 ///
 /// **Existing configs are never touched.** If `reapack.ini` already
 /// declares a `[general] version`, ReaPack has already run and the file
@@ -177,7 +179,7 @@ pub fn apply_curated_reapack_defaults(resource_path: &Path) -> Result<CuratedDef
         "version",
         &REAPACK_CURATED_VERSION.to_string(),
     );
-    set_ini_value(&mut lines, "install", "autoinstall", "0");
+    set_ini_value(&mut lines, "install", "autoinstall", "1");
 
     let mut joined = lines.join(newline);
     if !joined.ends_with(newline) {
@@ -818,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn curated_defaults_creates_fresh_file_with_version_and_autoinstall_off() {
+    fn curated_defaults_creates_fresh_file_with_version_and_autoinstall_on() {
         let dir = tempdir().unwrap();
         let outcome = apply_curated_reapack_defaults(dir.path()).unwrap();
         assert_eq!(outcome, CuratedDefaultsOutcome::CreatedFile);
@@ -827,7 +829,7 @@ mod tests {
         assert!(ini.contains("[general]"));
         assert!(ini.contains("version=4"));
         assert!(ini.contains("[install]"));
-        assert!(ini.contains("autoinstall=0"));
+        assert!(ini.contains("autoinstall=1"));
     }
 
     #[test]
@@ -892,7 +894,7 @@ mod tests {
 
         let ini = fs::read_to_string(dir.path().join(REAPACK_INI_RELATIVE_PATH)).unwrap();
         assert!(ini.contains("version=4"));
-        assert!(ini.contains("autoinstall=0"));
+        assert!(ini.contains("autoinstall=1"));
         assert!(ini.contains(&format!("remote0={}|{}|1|2", TEST_REPO_NAME, TEST_REPO_URL)));
         assert!(is_remote_configured(dir.path(), TEST_REPO_URL).unwrap());
     }

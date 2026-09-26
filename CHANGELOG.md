@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.1] - 2026-09-26
+
+### Changements
+
+- **ReaPack : l'option « Install new packages when synchronizing » est désormais cochée d'office** lors d'une première installation de ReaPack par FRABBIT. Les scripts ReaperAccessible s'installent donc dès la première synchronisation, et chaque nouveau script ajouté au dépôt arrive automatiquement aux synchronisations suivantes. Les dépôts par défaut de ReaPack (ReaTeam, MPL et leurs milliers de scripts) restent exclus, comme avant. Une configuration ReaPack déjà existante n'est jamais modifiée : si vous aviez déjà ReaPack, cochez l'option vous-même dans ses préférences si vous la souhaitez.
+
 ## [1.1.0] - 2026-08-20
 
 ### Nouveautés

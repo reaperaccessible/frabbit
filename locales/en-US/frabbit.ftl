@@ -275,9 +275,9 @@ config-message-reapack-remote-added = Added ReaPack remote { $name } ({ $url }) 
 config-message-reapack-remote-created-file = Created reapack.ini with ReaPack remote { $name } ({ $url }).
 config-message-reapack-remote-renamed = Corrected the ReaPack remote name for ({ $url }) to { $name } in reapack.ini (ReaPack uses it as the scripts folder name).
 config-message-reapack-remote-dry-run = Would add ReaPack remote { $name } ({ $url }) to reapack.ini.
-config-message-reapack-defaults-curated = Configured ReaPack to skip its default repositories and to not install anything automatically, so synchronizing won't pull in thousands of unwanted scripts. You stay in control: browse ReaPack and install only what you want.
+config-message-reapack-defaults-curated = Configured ReaPack to skip its default repositories, so synchronizing won't pull in thousands of unwanted scripts, and turned on "Install new packages when synchronizing", so the ReaperAccessible scripts install and stay complete on every synchronize.
 config-message-reapack-defaults-left-existing = ReaPack already had its own configuration, so FRABBIT left it completely untouched: none of your repositories were removed and no setting was changed.
-config-message-reapack-defaults-dry-run = Would configure ReaPack to skip its default repositories and to not install anything automatically.
+config-message-reapack-defaults-dry-run = Would configure ReaPack to skip its default repositories and turn on "Install new packages when synchronizing".
 # $step is the configuration step id.
 config-message-skipped = Configuration step { $step } was not selected.
 # $step is the configuration step id; $dependency is the dependency package id.
