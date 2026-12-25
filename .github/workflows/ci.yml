@@ -18,9 +18,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # macOS is verified on Lee's own Mac, not on a GitHub runner: the
+        # hosted macOS queue regularly left this job waiting until it was
+        # cancelled, which mailed a failure for every push. The macOS
+        # release build itself still runs in release.yml.
         os:
           - windows-latest
-          - macos-latest
 
     steps:
       - name: Checkout
