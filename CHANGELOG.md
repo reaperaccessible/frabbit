@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.2] - 2026-12-25
+
+### Corrections
+
+- **Fini le blocage « a package installation is already in progress ».** Pendant une installation, FRABBIT pose un verrou pour éviter que deux installations se chevauchent, et le retire à la fin. Mais si FRABBIT s'arrêtait en pleine installation (fenêtre fermée, plantage, coupure de courant), le verrou restait en place, et **toutes les installations suivantes étaient refusées**, indéfiniment. FRABBIT vérifie désormais que le programme qui a posé le verrou tourne encore : si ce n'est pas le cas, le verrou est considéré comme périmé et retiré automatiquement. Une vraie installation en cours dans un autre FRABBIT reste protégée.
+
 ## [1.1.1] - 2026-09-26
 
 ### Changements

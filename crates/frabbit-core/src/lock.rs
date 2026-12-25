@@ -56,7 +56,7 @@ pub fn acquire_package_install_lock_at(path: &Path) -> Result<PackageInstallLock
 
     if path.exists() {
         match read_lock_holder(path) {
-            Some(holder) if holder.pid != process::id() => {
+            Some(holder) if holder.pid != process::id() && holder_is_alive(&holder) => {
                 return Err(FrabbitError::PackageInstallInProgress {
                     lock_path: path.to_path_buf(),
                     pid: holder.pid,
@@ -101,9 +101,40 @@ pub fn package_install_lock_active_at(path: &Path) -> Result<Option<PackageInsta
         return Ok(None);
     }
     match read_lock_holder(path) {
-        Some(holder) => Ok(Some(holder)),
+        Some(holder) if holder_is_alive(&holder) => Ok(Some(holder)),
         _ => Ok(None),
     }
+}
+
+/// Is the FRABBIT process that wrote this lock still running?
+///
+/// The lock file is removed on drop, but a process that dies mid-install
+/// never drops it: the window closed during an install, a crash, the release
+/// build's `panic = "abort"`, a power cut. Without this check such a leftover
+/// lock blocked every later install forever with "a package installation is
+/// already in progress". The holder counts as alive only if a process with
+/// its PID is running AND that process started no later than the lock was
+/// written — Windows reuses PIDs quickly, so a live PID alone may belong to
+/// an unrelated program started after FRABBIT died.
+fn holder_is_alive(holder: &PackageInstallLockMetadata) -> bool {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+
+    let pid = Pid::from_u32(holder.pid);
+    let mut system = System::new();
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    let Some(process) = system.process(pid) else {
+        return false;
+    };
+    match lock_written_at(holder) {
+        // A couple of seconds of slack: the process start time and the
+        // lock timestamp come from different clocks' rounding.
+        Some(written) => process.start_time() <= written.saturating_add(2),
+        None => true,
+    }
+}
+
+fn lock_written_at(holder: &PackageInstallLockMetadata) -> Option<u64> {
+    holder.started_at.strip_prefix("unix-")?.parse().ok()
 }
 
 fn read_lock_holder(path: &Path) -> Option<PackageInstallLockMetadata> {
@@ -156,21 +187,73 @@ mod tests {
     }
 
     #[test]
-    fn lock_with_different_pid_blocks_acquire() {
+    fn lock_held_by_another_running_process_blocks_acquire() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("install.lock");
 
+        // A real, still-running process that started before the lock was
+        // written: a genuine concurrent install.
+        let mut holder_process = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+                .spawn()
+                .unwrap()
+        } else {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap()
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let other = PackageInstallLockMetadata {
-            pid: if std::process::id() == 1 { 2 } else { 1 },
-            started_at: "unix-0".to_string(),
+            pid: holder_process.id(),
+            started_at: format!("unix-{}", now + 5),
         };
         fs::write(&path, serde_json::to_string(&other).unwrap()).unwrap();
 
         let error = acquire_package_install_lock_at(&path).unwrap_err();
+        let _ = holder_process.kill();
+        let _ = holder_process.wait();
         assert!(matches!(
             error,
             FrabbitError::PackageInstallInProgress { .. }
         ));
+    }
+
+    #[test]
+    fn lock_left_by_a_dead_process_is_cleared() {
+        // A FRABBIT that died mid-install never removed its lock. The PID
+        // it recorded is not running any more, so the lock is stale.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("install.lock");
+        let dead = PackageInstallLockMetadata {
+            pid: u32::MAX - 1,
+            started_at: "unix-0".to_string(),
+        };
+        fs::write(&path, serde_json::to_string(&dead).unwrap()).unwrap();
+
+        assert!(package_install_lock_active_at(&path).unwrap().is_none());
+        let lock = acquire_package_install_lock_at(&path).unwrap();
+        assert_eq!(lock.metadata().pid, std::process::id());
+    }
+
+    #[test]
+    fn lock_whose_pid_was_reused_by_a_newer_process_is_cleared() {
+        // The PID is running, but that process started long after the lock
+        // was written: Windows handed the dead FRABBIT's PID to another
+        // program. Our own test process plays that newer program here.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("install.lock");
+        let reused = PackageInstallLockMetadata {
+            pid: std::process::id(),
+            started_at: "unix-1000".to_string(),
+        };
+        fs::write(&path, serde_json::to_string(&reused).unwrap()).unwrap();
+
+        assert!(package_install_lock_active_at(&path).unwrap().is_none());
     }
 
     #[test]
